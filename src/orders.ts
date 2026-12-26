@@ -11,6 +11,7 @@ import { SpotClient as Kucoin } from "kucoin-api";
 import { RestClient as Okx } from "okx-api";
 import { transport } from "./books.js";
 import type { Exchange } from "./engine.js";
+import { InputError } from "./errors.js";
 
 export interface Leg {
   exchange: Exchange;
@@ -24,7 +25,7 @@ export function credentials(exchange: Exchange) {
   const read = (suffix: string) => {
     const name = `${exchange.toUpperCase()}_${suffix}`;
     const value = process.env[name];
-    if (!value?.trim()) throw Error(`Missing ${name}`);
+    if (!value?.trim()) throw new InputError(`Missing ${name}`);
     return value;
   };
   if (exchange === "hyperliquid") return { privateKey: read("PRIVATE_KEY") };
@@ -37,7 +38,7 @@ export function credentials(exchange: Exchange) {
 }
 type Auth = ReturnType<typeof credentials>;
 function signed<T>(value: T | undefined): T {
-  if (value === undefined) throw Error("Live credentials required");
+  if (value === undefined) throw new InputError("Live credentials required");
   return value;
 }
 function accepted(value: unknown, closed = false) {
@@ -45,7 +46,7 @@ function accepted(value: unknown, closed = false) {
     (typeof value !== "string" && !(typeof value === "number" && Number.isSafeInteger(value))) ||
     !/^[-\w]{1,128}$/.test(String(value))
   )
-    throw Error("Missing order acknowledgement");
+    throw new InputError("Missing order acknowledgement");
   return { orderId: String(value), closed };
 }
 export interface Order {
@@ -135,7 +136,7 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
     }
     case "hyperliquid": {
       if (!Number.isSafeInteger(leg.assetId) || Number(leg.assetId) < 10000)
-        throw Error("Invalid spot asset");
+        throw new InputError("Invalid spot asset");
       const a = Number(leg.assetId);
       const c = auth && new Hyperliquid({ privateKey: auth.privateKey }, transport);
       const payload = {
@@ -155,9 +156,9 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
         payload,
         submit: async () => {
           const r = await signed(c).submitOrder(payload);
-          if (r.status !== "ok") throw Error("Order rejected");
+          if (r.status !== "ok") throw new InputError("Order rejected");
           const status = r.response.data.statuses[0];
-          if ("error" in status) throw Error("Order rejected");
+          if ("error" in status) throw new InputError("Order rejected");
           return "filled" in status
             ? accepted(status.filled.oid, true)
             : accepted(status.resting.oid);

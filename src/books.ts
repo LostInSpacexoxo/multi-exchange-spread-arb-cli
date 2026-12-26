@@ -20,11 +20,12 @@ import {
   scanBooks,
   validate,
 } from "./engine.js";
+import { InputError } from "./errors.js";
 
 export const transport = { timeout: 8000, maxRedirects: 0 };
 export function checkSymbol(symbol: string) {
   if (!/^[A-Z0-9]{1,16}\/(?:USD|USDC|USDT)$/.test(symbol))
-    throw Error("Use BASE/USDT, BASE/USDC or BASE/USD");
+    throw new InputError("Use BASE/USDT, BASE/USDC or BASE/USD");
 }
 function instrumentFor(exchange: Exchange, symbol: string, market: Market) {
   const [base, quote] = symbol.split("/");
@@ -128,7 +129,7 @@ export async function fetchBook(exchange: Exchange, symbol: string, market: Mark
             p.tokens[0] === token?.index &&
             p.tokens[1] === tokens.find((t) => t.name === "USDC")?.index,
         );
-        if (!pair || !token) throw Error("Missing USDC market");
+        if (!pair || !token) throw new InputError("Missing USDC market");
         coin = pair.name;
         assetId = 10000 + pair.index;
         sizeDecimals = token.szDecimals;
@@ -186,7 +187,8 @@ export async function fetchBook(exchange: Exchange, symbol: string, market: Mark
       const [r] = await c.getOrderBook({ instId: instrument, sz: "100" });
       if (spot) return pack(r, Number(r.ts));
       const [meta] = await c.getInstruments({ instId: instrument, instType: "SWAP" });
-      if (meta.ctValCcy !== base || meta.ctType !== "linear") throw Error("Unsupported contract");
+      if (meta.ctValCcy !== base || meta.ctType !== "linear")
+        throw new InputError("Unsupported contract");
       return pack(r, Number(r.ts), Number(meta.ctVal) * Number(meta.ctMult || 1));
     }
     case "bitget": {
@@ -236,7 +238,7 @@ export async function scan(options: ScanRequest) {
   validate(options);
   const venues = options.exchanges ?? exchanges;
   if (!venues.length || !options.symbols.length || venues.some((v) => !exchanges.includes(v)))
-    throw Error("Invalid venue or symbol list");
+    throw new InputError("Invalid venue or symbol list");
   options.symbols.forEach(checkSymbol);
   const markets: Market[] =
     options.mode === "spot" || options.mode === "perp" ? [options.mode] : ["spot", "perp"];
@@ -269,7 +271,7 @@ export interface TradingRules {
 }
 function increment(precision: unknown) {
   const n = Number(precision);
-  if (!Number.isInteger(n) || n < 0 || n > 18) throw Error("Invalid precision");
+  if (!Number.isInteger(n) || n < 0 || n > 18) throw new InputError("Invalid precision");
   return n === 0 ? "1" : `0.${"0".repeat(n - 1)}1`;
 }
 export async function spotRules(book: Book): Promise<TradingRules> {
@@ -325,7 +327,7 @@ export async function spotRules(book: Book): Promise<TradingRules> {
     case "htx": {
       const { data } = await new Htx({}, transport).getMarketSymbolsSettings();
       const r = data.find((m) => m.symbol === symbol);
-      if (!r) throw Error("Unknown HTX market");
+      if (!r) throw new InputError("Unknown HTX market");
       return { tick: increment(r.pp), step: increment(r.ap), minQuote: String(r.minov ?? 0) };
     }
     case "binance": {
@@ -335,7 +337,7 @@ export async function spotRules(book: Book): Promise<TradingRules> {
       const min = r.filters.find(
         (f) => f.filterType === "NOTIONAL" || f.filterType === "MIN_NOTIONAL",
       );
-      if (!price || !lot) throw Error("Missing filters");
+      if (!price || !lot) throw new InputError("Missing filters");
       return {
         tick: String(price.tickSize),
         step: String(lot.stepSize),

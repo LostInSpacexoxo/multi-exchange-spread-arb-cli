@@ -1,3 +1,4 @@
+import { InputError } from "./errors.js";
 export const exchanges = [
   "gateio",
   "kucoin",
@@ -45,7 +46,7 @@ export interface ScanOptions {
   maxAgeMs?: number;
 }
 export function positive(n: number) {
-  if (!Number.isFinite(n) || n <= 0) throw Error("Expected a positive finite number");
+  if (!Number.isFinite(n) || n <= 0) throw new InputError("Expected a positive finite number");
   return n;
 }
 export function validate(options: ScanOptions) {
@@ -56,14 +57,14 @@ export function validate(options: ScanOptions) {
     !["spot", "perp", "spot-perp", "all"].includes(options.mode ?? "all") ||
     !["maker", "taker"].includes(options.liquidity ?? "taker")
   )
-    throw Error("Invalid scan options");
+    throw new InputError("Invalid scan options");
   const rates = [options.bufferBps ?? 0];
   for (const [name, fee] of Object.entries(options.fees ?? {})) {
-    if (!exchanges.includes(name as Exchange)) throw Error("Invalid fee exchange");
+    if (!exchanges.includes(name as Exchange)) throw new InputError("Invalid fee exchange");
     rates.push(fee?.maker, fee?.taker);
   }
   if (rates.some((n) => !Number.isFinite(n) || n < 0 || n >= 10000))
-    throw Error("Invalid fees or buffer in bps");
+    throw new InputError("Invalid fees or buffer in bps");
 }
 export function bookIssues(book: Book, now = Date.now(), maxAgeMs = 10000) {
   const issues: string[] = [];
@@ -111,7 +112,8 @@ export function fill(levels: readonly Level[], amount: number, unit: "quote" | "
 }
 function compare(buy: Book, sell: Book, o: ScanOptions) {
   if (buy.exchange === sell.exchange || buy.symbol !== sell.symbol) return null;
-  const mode = buy.market === sell.market ? buy.market : buy.market === "spot" ? "spot-perp" : null;
+  const mode: Mode | null =
+    buy.market === sell.market ? buy.market : buy.market === "spot" ? "spot-perp" : null;
   if (!mode || (o.mode && o.mode !== "all" && mode !== o.mode)) return null;
   const a = fill(buy.asks, o.notionalUsd, "quote");
   const b = a && fill(sell.bids, a.base, "base");
@@ -168,7 +170,7 @@ export function matrix(
   venues = books.map((b) => b.exchange),
 ): Record<string, Record<string, number | null>> {
   if (new Set(books.map((b) => b.symbol + b.market)).size > 1)
-    throw Error("Matrix requires one symbol and market");
+    throw new InputError("Matrix requires one symbol and market");
   const rows: Record<string, Record<string, number | null>> = {};
   for (const venue of venues) rows[venue] = Object.fromEntries(venues.map((v) => [v, null]));
   for (const edge of scanBooks(books, { ...options, minNetBps: -Number.MAX_VALUE }).edges)

@@ -1,6 +1,7 @@
 import Big from "big.js";
 import { checkSymbol, fetchBook, fixtureBook, spotRules, type TradingRules } from "./books.js";
 import { type Book, bookIssues, type Exchange, exchanges, fill, positive } from "./engine.js";
+import { InputError } from "./errors.js";
 import { type Leg, sdkOrder } from "./orders.js";
 
 export const caps = Object.freeze({
@@ -25,15 +26,15 @@ export function validatePlan(o: PlanRequest) {
     !exchanges.includes(o.sellExchange) ||
     o.buyExchange === o.sellExchange
   )
-    throw Error("Choose two different exchanges");
-  if (positive(o.notionalUsd) > caps.orderUsd) throw Error("Per-order cap exceeded");
+    throw new InputError("Choose two different exchanges");
+  if (positive(o.notionalUsd) > caps.orderUsd) throw new InputError("Per-order cap exceeded");
   const slip = o.slippageBps ?? 5;
   if (!Number.isFinite(slip) || slip < 0 || slip > caps.slippageBps)
-    throw Error("Slippage outside limits");
+    throw new InputError("Slippage outside limits");
 }
 function increment(raw: string) {
   const n = new Big(raw);
-  if (n.lte(0) || n.lt("1e-18") || n.gt("1e18")) throw Error("Invalid market increment");
+  if (n.lte(0) || n.lt("1e-18") || n.gt("1e18")) throw new InputError("Invalid market increment");
   return n;
 }
 function commonStep(a: string, b: string) {
@@ -54,7 +55,8 @@ function limit(top: number, tick: string, bps: number, buy: boolean) {
 }
 export function buildLegs(o: PlanRequest, books: Book[], rules: TradingRules[]): Leg[] {
   validatePlan(o);
-  if (books.some((b) => bookIssues(b).length)) throw Error("Invalid, stale or crossed quote");
+  if (books.some((b) => bookIssues(b).length))
+    throw new InputError("Invalid, stale or crossed quote");
   const [buy, sell] = books;
   const slip = o.slippageBps ?? 5;
   const bid = sell.bids[0][0];
@@ -76,10 +78,10 @@ export function buildLegs(o: PlanRequest, books: Book[], rules: TradingRules[]):
       cost.lt(rule.minQuote || 0) ||
       cost.gt(o.notionalUsd)
     )
-      throw Error("Outside venue minimum or notional cap");
+      throw new InputError("Outside venue minimum or notional cap");
     const depth = fill(i === 0 ? asks : bids, size.toNumber(), "base");
     if (!depth || (i === 0 ? price.lt(depth.lastPrice) : price.gt(depth.lastPrice)))
-      throw Error("Insufficient depth inside slippage bound");
+      throw new InputError("Insufficient depth inside slippage bound");
     return {
       exchange,
       instrument,
@@ -98,12 +100,12 @@ export async function prepare(o: PlanRequest) {
       o.fixture ? fixtureBook(v, o.symbol, "spot") : fetchBook(v, o.symbol, "spot"),
     ),
   ).catch(() => {
-    throw Error("Spot depth unavailable");
+    throw new InputError("Spot depth unavailable");
   });
   const rules = await Promise.all(
     books.map((b) => (o.fixture ? { tick: "0.01", step: "0.00001" } : spotRules(b))),
   ).catch(() => {
-    throw Error("Market constraints unavailable");
+    throw new InputError("Market constraints unavailable");
   });
   const legs = buildLegs(o, books, rules);
   return { legs, expires: Math.min(...books.map((b) => b.time)) + 10000 };

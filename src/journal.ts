@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import Big from "big.js";
+import { InputError } from "./errors.js";
 import { credentials, type Leg, sdkOrder } from "./orders.js";
 import { caps, type PlanRequest, prepare, validatePlan } from "./plan.js";
 
@@ -28,7 +29,7 @@ async function openJournal() {
 export function reserve(db: DatabaseSync, legs: Leg[], owners: string[], budget = 0) {
   const cents = legs.map((leg) => {
     const value = new Big(leg.price).times(leg.quantity);
-    if (value.lte(0) || value.gt(caps.orderUsd)) throw Error("Per-order cap exceeded");
+    if (value.lte(0) || value.gt(caps.orderUsd)) throw new InputError("Per-order cap exceeded");
     return (value.gt(budget) ? value : new Big(budget)).times(100).round(0, Big.roundUp).toNumber();
   });
   const total = cents.reduce((a, b) => a + b, 0);
@@ -42,9 +43,11 @@ export function reserve(db: DatabaseSync, legs: Leg[], owners: string[], budget 
  COUNT(CASE WHEN state!='closed' THEN 1 END) AS active FROM orders`)
       .get(now - 86400000, session);
     if (!used || Number(used.active) + legs.length > caps.openOrders)
-      throw Error("Open order cap exceeded");
-    if (Number(used.daily) + total > caps.dailyUsd * 100) throw Error("Daily cap exceeded");
-    if (Number(used.session) + total > caps.sessionUsd * 100) throw Error("Session cap exceeded");
+      throw new InputError("Open order cap exceeded");
+    if (Number(used.daily) + total > caps.dailyUsd * 100)
+      throw new InputError("Daily cap exceeded");
+    if (Number(used.session) + total > caps.sessionUsd * 100)
+      throw new InputError("Session cap exceeded");
     const ids = legs.map((leg, i) => {
       const id = randomUUID();
       db.prepare("INSERT INTO orders VALUES (?,?,?,?,?,?,'pending',NULL)").run(
@@ -66,7 +69,7 @@ export function reserve(db: DatabaseSync, legs: Leg[], owners: string[], budget 
 }
 export async function execute(options: PlanRequest, live: boolean) {
   if (live !== true || options.fixture)
-    throw Error("Live execution requires --live without --fixture");
+    throw new InputError("Live execution requires --live without --fixture");
   const o = { ...options };
   validatePlan(o);
   const auth = [credentials(o.buyExchange), credentials(o.sellExchange)];
@@ -78,7 +81,7 @@ export async function execute(options: PlanRequest, live: boolean) {
     const receipts = [];
     for (const [i, order] of orders.entries()) {
       try {
-        if (Date.now() > expires) throw Error("Expired");
+        if (Date.now() > expires) throw new InputError("Expired");
         const { orderId, closed } = await order.submit();
         db.prepare("UPDATE orders SET state=?,venue_id=? WHERE id=?").run(
           closed ? "closed" : "open",
@@ -88,7 +91,7 @@ export async function execute(options: PlanRequest, live: boolean) {
         receipts.push({ id: ids[i], exchange: legs[i].exchange, orderId, closed });
       } catch {
         if (i === 0) db.prepare("DELETE FROM orders WHERE id=? AND state='pending'").run(ids[1]);
-        throw Error(
+        throw new InputError(
           `Leg ${i + 1} unconfirmed. Reconcile journal IDs ${ids.slice(0, i + 1).join(", ")} before retrying.`,
         );
       }
@@ -102,18 +105,19 @@ export async function cancelOwned(id: string, live = false) {
   const db = await openJournal();
   try {
     const row = db.prepare("SELECT * FROM orders WHERE id=? AND state='open'").get(id);
-    if (!row || typeof row.venue_id !== "string") throw Error("Unknown or inactive journal ID");
+    if (!row || typeof row.venue_id !== "string")
+      throw new InputError("Unknown or inactive journal ID");
     const leg: Leg = JSON.parse(String(row.leg));
     if (live !== true) return { dryRun: true, id, exchange: leg.exchange, orderId: row.venue_id };
     const auth = credentials(leg.exchange);
-    if (fingerprint(auth) !== row.owner) throw Error("Journal account mismatch");
+    if (fingerprint(auth) !== row.owner) throw new InputError("Journal account mismatch");
     const order = sdkOrder(leg, auth);
     const claimed = db
       .prepare("UPDATE orders SET state='cancelling' WHERE id=? AND state='open'")
       .run(id);
-    if (!claimed.changes) throw Error("Inactive order");
+    if (!claimed.changes) throw new InputError("Inactive order");
     const ok = await order.cancel(row.venue_id).catch(() => false);
-    if (!ok) throw Error("Cancellation unconfirmed. Reconcile at venue.");
+    if (!ok) throw new InputError("Cancellation unconfirmed. Reconcile at venue.");
     db.prepare("UPDATE orders SET state='closed' WHERE id=?").run(id);
     return { dryRun: false, id, cancelled: true };
   } finally {
