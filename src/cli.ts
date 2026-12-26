@@ -19,7 +19,7 @@ const help = `multi-exchange-spread-arb-cli 0.1.0
   scan --symbols BTC/USDT,ETH/USDT [--mode spot|perp|spot-perp|all] [--min-net-bps 2] [--csv]
   matrix --symbol BTC/USDT [--mode spot|perp]
   plan-arb --buy-exchange gateio --sell-exchange bitget --symbol BTC/USDT --notional-usd 50 [--slippage-bps 5] [--live]
-  orders
+  orders [--live]
   cancel --id <local-journal-id> [--live]
 
 Scan and matrix options
@@ -57,7 +57,7 @@ const commands = {
     live: flag,
   },
   cancel: { id: string, live: flag, json: flag },
-  orders: { json: flag },
+  orders: { json: flag, live: flag },
 };
 function print(data: unknown) {
   console.log(JSON.stringify(data, null, 2));
@@ -107,7 +107,7 @@ async function main() {
   };
   const live = v.live === true;
   if (live) console.error(notice);
-  if (command === "orders") return print(await activeOrders());
+  if (command === "orders") return print(await activeOrders(live));
   if (command === "cancel") return print(await cancelOwned(get("id"), live));
   const fixture = v.fixture === true;
   if (command === "plan-arb") {

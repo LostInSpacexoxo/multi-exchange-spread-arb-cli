@@ -18,6 +18,18 @@ const responses = {
   okx: { code: "0", msg: "", data: [{ sCode: "0", ordId: "42" }] },
   bitget: { code: "00000", data: { orderId: "42" } },
 };
+const terminal = {
+  gateio: { id: "42", status: "closed" },
+  kucoin: { code: "200000", data: { id: "42", active: false } },
+  coinbase: { order: { order_id: "42", status: "FILLED" } },
+  hyperliquid: { status: "order", order: { order: { oid: 42 }, status: "filled" } },
+  kraken: { error: [], result: { 42: { status: "closed" } } },
+  htx: { status: "ok", data: { id: 42, state: "filled" } },
+  binance: { orderId: 42, status: "FILLED" },
+  bybit: { retCode: 0, result: { list: [{ orderId: "42", orderStatus: "Filled" }] } },
+  okx: { code: "0", msg: "", data: [{ ordId: "42", state: "filled" }] },
+  bitget: { code: "00000", data: [{ orderId: "42", status: "filled" }] },
+};
 for (const exchange of exchanges)
   test(`signed SDK request preserves attribution on ${exchange}`, async () => {
     const auth = {
@@ -33,6 +45,10 @@ for (const exchange of exchanges)
         type: "sec1",
       });
     const capture = [];
+    let statusQuery = false;
+    nock(/https:\/\/.*/)
+      .get(/.*/)
+      .reply(200, terminal[exchange]);
     nock(/https:\/\/.*/)
       .persist()
       .post(/.*/)
@@ -42,6 +58,7 @@ for (const exchange of exchanges)
           ? JSON.parse(raw)
           : Object.fromEntries(new URLSearchParams(raw));
         capture.push({ body, headers: req.headers, url: new URL(req.url) });
+        if (statusQuery) return terminal[exchange];
         if (exchange !== "hyperliquid") return responses[exchange];
         if (body.type === "userRole") return { role: "user" };
         if (body.type === "maxBuilderFee") return 100;
@@ -64,6 +81,8 @@ for (const exchange of exchanges)
       );
       const result = await order.submit();
       assert.equal(result.orderId, "42");
+      statusQuery = true;
+      assert.equal(await order.isClosed("42"), true);
       const { body, headers, url } = capture.find(
         (r) => exchange !== "hyperliquid" || r.body.action?.type === "order",
       );

@@ -53,10 +53,11 @@ export interface Order {
   method: string;
   payload: object;
   submit: () => Promise<ReturnType<typeof accepted>>;
+  isClosed: (id: string) => Promise<boolean>;
   cancel: (orderId: string) => Promise<boolean>;
 }
 // Only the guarded journal invokes these closures. Previews never construct an authenticated client.
-export function sdkOrder(leg: Leg, auth?: Auth): Order {
+export function sdkOrder(leg: Leg, auth?: Auth) {
   const { instrument: symbol, quantity: size, side, price } = leg;
   const upper = side === "buy" ? "BUY" : "SELL";
   const keys = { apiKey: auth?.apiKey, apiSecret: auth?.apiSecret };
@@ -79,9 +80,13 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
           const r = await signed(c).submitSpotOrder(payload);
           return accepted(r.id, r.status === "closed");
         },
+        isClosed: async (id) => {
+          const r = await signed(c).getSpotOrder({ order_id: id, currency_pair: symbol });
+          return r.id === id && (r.status === "closed" || r.status === "cancelled");
+        },
         cancel: async (id) =>
           (await signed(c).cancelSpotOrder({ order_id: id, currency_pair: symbol })).id === id,
-      };
+      } satisfies Order;
     }
     case "kucoin": {
       const c = auth && new Kucoin({ ...keys, apiPassphrase: auth.apiPass }, transport);
@@ -98,9 +103,13 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
         method: "submitHFOrder",
         payload,
         submit: async () => accepted((await signed(c).submitHFOrder(payload)).data.orderId),
+        isClosed: async (id) => {
+          const { data } = await signed(c).getHFOrderDetailsByOrderId({ orderId: id, symbol });
+          return data.id === id && data.active === false;
+        },
         cancel: async (orderId) =>
           (await signed(c).cancelHFOrder({ orderId, symbol })).data.orderId === orderId,
-      };
+      } satisfies Order;
     }
     case "coinbase": {
       const c =
@@ -128,11 +137,18 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
           const r = await signed(c).submitOrder(payload);
           return accepted(r.success ? r.success_response?.order_id : undefined);
         },
+        isClosed: async (id) => {
+          const { order } = await signed(c).getOrder({ order_id: id });
+          return (
+            order.order_id === id &&
+            ["FILLED", "CANCELLED", "EXPIRED", "FAILED"].includes(order.status)
+          );
+        },
         cancel: async (id) => {
           const [r] = (await signed(c).cancelOrders({ order_ids: [id] })).results;
           return r.success && r.order_id === id;
         },
-      };
+      } satisfies Order;
     }
     case "hyperliquid": {
       if (!Number.isSafeInteger(leg.assetId) || Number(leg.assetId) < 10000)
@@ -163,11 +179,19 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
             ? accepted(status.filled.oid, true)
             : accepted(status.resting.oid);
         },
+        isClosed: async (id) => {
+          const r = await signed(c).getOrderStatus({ oid: id });
+          return (
+            r.status === "order" &&
+            String(r.order.order.oid) === id &&
+            ["filled", "canceled", "rejected"].includes(r.order.status)
+          );
+        },
         cancel: async (id) => {
           const r = await signed(c).cancelOrders({ cancels: [{ a, o: Number(id) }] });
           return r.status === "ok" && r.response.data.statuses[0] === "success";
         },
-      };
+      } satisfies Order;
     }
     case "kraken": {
       const c = auth && new Kraken(keys, transport);
@@ -182,8 +206,12 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
         method: "submitOrder",
         payload,
         submit: async () => accepted((await signed(c).submitOrder(payload)).result.txid?.[0]),
+        isClosed: async (id) => {
+          const { result } = await signed(c).getOrders({ txid: id });
+          return ["closed", "canceled", "expired"].includes(result[id]?.status);
+        },
         cancel: async (txid) => (await signed(c).cancelOrder({ txid })).result.count === 1,
-      };
+      } satisfies Order;
     }
     case "htx": {
       const c = auth && new Htx(keys, transport);
@@ -198,8 +226,15 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
         method: "submitOrder",
         payload,
         submit: async () => accepted((await signed(c).submitOrder(payload)).data),
+        isClosed: async (id) => {
+          const { data } = await signed(c).getOrder({ orderId: id });
+          return (
+            String(data.id) === id &&
+            ["filled", "partial-canceled", "canceled"].includes(data.state)
+          );
+        },
         cancel: async (orderId) => (await signed(c).cancelOrderById({ orderId })).data === orderId,
-      };
+      } satisfies Order;
     }
     case "binance": {
       const c =
@@ -220,9 +255,16 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
           const r = await signed(c).submitNewOrder(payload);
           return accepted(r.orderId, r.status === "FILLED");
         },
+        isClosed: async (id) => {
+          const r = await signed(c).getOrder({ orderId: id, symbol });
+          return (
+            String(r.orderId) === id &&
+            ["FILLED", "CANCELED", "EXPIRED", "REJECTED", "EXPIRED_IN_MATCH"].includes(r.status)
+          );
+        },
         cancel: async (orderId) =>
           String((await signed(c).cancelOrder({ symbol, orderId })).orderId) === orderId,
-      };
+      } satisfies Order;
     }
     case "bybit": {
       const c = auth && new Bybit({ key: auth.apiKey, secret: auth.apiSecret }, transport);
@@ -242,11 +284,24 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
           const r = await signed(c).submitOrder(payload);
           return accepted(r.retCode === 0 ? r.result.orderId : undefined);
         },
+        isClosed: async (id) => {
+          const r = await signed(c).getHistoricOrders({ category: "spot", symbol, orderId: id });
+          return (
+            r.retCode === 0 &&
+            r.result.list.some(
+              (order) =>
+                order.orderId === id &&
+                ["Filled", "Cancelled", "PartiallyFilledCanceled", "Rejected"].includes(
+                  order.orderStatus,
+                ),
+            )
+          );
+        },
         cancel: async (orderId) => {
           const r = await signed(c).cancelOrder({ category: "spot", symbol, orderId });
           return r.retCode === 0 && r.result.orderId === orderId;
         },
-      };
+      } satisfies Order;
     }
     case "okx": {
       const c = auth && new Okx({ ...keys, apiPass: auth.apiPass }, transport);
@@ -265,11 +320,15 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
           const [r] = await signed(c).submitOrder(payload);
           return accepted(r.sCode === "0" ? r.ordId : undefined);
         },
+        isClosed: async (id) => {
+          const [r] = await signed(c).getOrderDetails({ instId: symbol, ordId: id });
+          return r.ordId === id && ["filled", "canceled"].includes(r.state);
+        },
         cancel: async (ordId) => {
           const [r] = await signed(c).cancelOrder({ instId: symbol, ordId });
           return r.sCode === "0" && r.ordId === ordId;
         },
-      };
+      } satisfies Order;
     }
     case "bitget": {
       const c = auth && new Bitget({ ...keys, apiPass: auth.apiPass }, transport);
@@ -278,9 +337,15 @@ export function sdkOrder(leg: Leg, auth?: Auth): Order {
         method: "spotSubmitOrder",
         payload,
         submit: async () => accepted((await signed(c).spotSubmitOrder(payload)).data.orderId),
+        isClosed: async (id) => {
+          const { data } = await signed(c).getSpotOrder({ orderId: id });
+          return data.some(
+            (order) => order.orderId === id && ["filled", "cancelled"].includes(order.status),
+          );
+        },
         cancel: async (orderId) =>
           (await signed(c).spotCancelOrder({ symbol, orderId })).data.orderId === orderId,
-      };
+      } satisfies Order;
     }
   }
 }

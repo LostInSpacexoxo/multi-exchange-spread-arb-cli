@@ -118,21 +118,47 @@ export async function cancelOwned(id: string, live = false) {
     if (!claimed.changes) throw new InputError("Inactive order");
     const ok = await order.cancel(row.venue_id).catch(() => false);
     if (!ok) throw new InputError("Cancellation unconfirmed. Reconcile at venue.");
-    db.prepare("UPDATE orders SET state='closed' WHERE id=?").run(id);
-    return { dryRun: false, id, cancelled: true };
+    // Many venues acknowledge receipt before cancellation is final.
+    const closed = await order.isClosed(row.venue_id).catch(() => false);
+    if (closed) db.prepare("UPDATE orders SET state='closed' WHERE id=?").run(id);
+    return { dryRun: false, id, cancelRequested: true, closed };
   } finally {
     db.close();
   }
 }
-export async function activeOrders() {
+export async function activeOrders(live = false) {
   const db = await openJournal();
   try {
-    return db
-      .prepare(
-        "SELECT id, time, leg, state, venue_id FROM orders WHERE state!='closed' ORDER BY time",
-      )
-      .all()
-      .map((row) => ({ ...row, leg: JSON.parse(String(row.leg)) as Leg }));
+    const rows = db.prepare("SELECT * FROM orders WHERE state!='closed' ORDER BY time").all();
+    const results = [];
+    for (const row of rows) {
+      const leg: Leg = JSON.parse(String(row.leg));
+      const result = {
+        id: row.id,
+        time: row.time,
+        leg,
+        orderId: row.venue_id,
+        state: row.state,
+        checked: false,
+      };
+      if (live === true && typeof row.venue_id === "string") {
+        try {
+          const auth = credentials(leg.exchange);
+          if (fingerprint(auth) === row.owner) {
+            const closed = await sdkOrder(leg, auth).isClosed(row.venue_id);
+            result.checked = true;
+            if (closed) {
+              db.prepare("UPDATE orders SET state='closed' WHERE id=?").run(row.id);
+              result.state = "closed";
+            }
+          }
+        } catch {
+          /* Keep reservations on missing keys or an inconclusive venue response. */
+        }
+      }
+      results.push(result);
+    }
+    return results;
   } finally {
     db.close();
   }

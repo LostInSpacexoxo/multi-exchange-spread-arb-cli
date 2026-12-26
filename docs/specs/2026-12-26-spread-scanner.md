@@ -19,3 +19,4 @@ Test depth, fees, ranking, formatting, adapter normalization, CLI fixtures, risk
 ## Implementation details
 - Compare USD, USDC and USDT at parity. Coinbase uses USD and Hyperliquid spot uses the corresponding USDC pair, including wrapped assets. Expose identifiers for review. Charge a conservative additional 10 bps on Hyperliquid.
 - Use spot GTC limits with live tick and lot rules. Default to 5 bps slippage, capped at 50. Cap each leg at $100, each process at $200, rolling 24 hours at $500 and active reservations at four. Reserve both budgets in one SQLite transaction. Bind cancellations to a local row and credential fingerprint. Include an orders command for recovery after interruption.
+- Hold cancellation reservations through acknowledgement. Release the open-order slot only on a matching terminal status, checked on cancellation or through `orders --live`. Keep unknown outcomes reserved.

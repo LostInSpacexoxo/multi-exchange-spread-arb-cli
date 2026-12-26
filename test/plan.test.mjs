@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import nock from "nock";
 import { spotRules } from "../dist/books.js";
 import { fixtureBook, planArb } from "../dist/index.js";
-import { cancelOwned, execute, reserve } from "../dist/journal.js";
+import { activeOrders, cancelOwned, execute, reserve } from "../dist/journal.js";
 import { buildLegs } from "../dist/plan.js";
 
 nock.disableNetConnect();
@@ -103,7 +103,22 @@ test("live preflight, ownership and double cancel protection", async () => {
   nock("https://api.binance.com")
     .delete(/order.*orderId=123/)
     .reply(200, { orderId: 123 });
-  assert.ok((await cancelOwned(buy.id, true)).cancelled);
+  nock("https://api.binance.com")
+    .get(/order.*orderId=123/)
+    .reply(200, { orderId: 123, status: "NEW" });
+  const result = await cancelOwned(buy.id, true);
+  assert.equal(result.cancelRequested, true);
+  assert.equal(result.closed, false);
+  assert.equal((await activeOrders()).find((r) => r.id === buy.id).state, "cancelling");
+  nock("https://api.binance.com")
+    .get(/order.*orderId=123/)
+    .reply(200, { orderId: 123, status: "CANCELED" });
+  nock("https://api.bybit.com")
+    .get(/order/)
+    .reply(200, { retCode: 0, result: { list: [{ orderId: "other", orderStatus: "Filled" }] } });
+  const refreshed = await activeOrders(true);
+  assert.equal(refreshed.find((r) => r.id === buy.id).state, "closed");
+  assert.equal(refreshed.find((r) => r.orderId === "456").state, "open");
   await assert.rejects(cancelOwned(buy.id, true), /inactive/);
 });
 test("unconfirmed second submission remains reserved, caps fail closed", async () => {
