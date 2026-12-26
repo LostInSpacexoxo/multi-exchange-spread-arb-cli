@@ -176,7 +176,7 @@ export function matrix(
   return rows;
 }
 export function csv(rows: Record<string, string | number>[], columns = Object.keys(rows[0] ?? {})) {
-  const escape = (value: string | number) =>
+  const escapeCell = (value: string | number) =>
     typeof value === "number"
       ? String(value)
       : '"' +
@@ -184,6 +184,6 @@ export function csv(rows: Record<string, string | number>[], columns = Object.ke
         value.replaceAll('"', '""') +
         '"';
   return [columns, ...rows.map((row) => columns.map((c) => row[c]))]
-    .map((row) => row.map(escape).join(","))
+    .map((row) => row.map(escapeCell).join(","))
     .join("\n");
 }

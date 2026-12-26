@@ -72,6 +72,6 @@ test("unusable books excluded with reasons", () => {
 });
 test("CSV escapes formulas, quotes and delimiters and keeps numeric negatives", () => {
   for (const s of ["=SUM(A1)", "+3", "-1", " @foo", "\tx", "\rx", "\ncmd"])
-    assert.ok(csv([{ col: s }]).includes("\"'" + s + '"'));
+    assert.ok(csv([{ col: s }]).includes(`"'${s}"`));
   assert.equal(csv([{ a: 'x,"y"', b: -2 }]), '"a","b"\n"x,""y""",-2');
 });
