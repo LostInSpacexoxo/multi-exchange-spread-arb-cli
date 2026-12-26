@@ -260,3 +260,110 @@ export async function scan(options: ScanRequest) {
   const { edges, issues } = scanBooks(books, options);
   return { edges, issues: [...failures, ...issues], books };
 }
+
+export interface TradingRules {
+  tick: string;
+  step: string;
+  minBase?: string;
+  minQuote?: string;
+}
+function increment(precision: unknown) {
+  const n = Number(precision);
+  if (!Number.isInteger(n) || n < 0 || n > 18) throw Error("Invalid precision");
+  return n === 0 ? "1" : `0.${"0".repeat(n - 1)}1`;
+}
+export async function spotRules(book: Book): Promise<TradingRules> {
+  const symbol = book.instrument;
+  switch (book.exchange) {
+    case "gateio": {
+      const r = await new Gate({}, transport).getSpotCurrencyPair({ currency_pair: symbol });
+      return {
+        tick: increment(r.precision),
+        step: increment(r.amount_precision),
+        minBase: r.min_base_amount,
+        minQuote: r.min_quote_amount,
+      };
+    }
+    case "kucoin": {
+      const { data: r } = await new Kucoin({}, transport).getSymbol({ symbol });
+      return {
+        tick: r.priceIncrement,
+        step: r.baseIncrement,
+        minBase: r.baseMinSize,
+        minQuote: r.minFunds,
+      };
+    }
+    case "coinbase": {
+      const r = await new Coinbase({}, transport).getPublicProduct({ product_id: symbol });
+      return {
+        tick: r.price_increment,
+        step: r.base_increment,
+        minBase: r.base_min_size,
+        minQuote: r.quote_min_size,
+      };
+    }
+    case "hyperliquid": {
+      // Integer prices are always allowed. Fractional prices have five significant figures.
+      const digits = Math.floor(Math.log10(Math.max(book.asks[0][0], book.bids[0][0]) * 1.005)) + 1;
+      return {
+        tick: increment(Math.max(0, Math.min(5 - digits, 8 - Number(book.sizeDecimals)))),
+        step: increment(book.sizeDecimals),
+        minQuote: "10",
+      };
+    }
+    case "kraken": {
+      const r = Object.values(
+        (await new Kraken({}, transport).getAssetPairs({ pair: symbol })).result,
+      )[0];
+      return {
+        tick: r.tick_size || increment(r.pair_decimals),
+        step: increment(r.lot_decimals),
+        minBase: r.ordermin,
+        minQuote: r.costmin,
+      };
+    }
+    case "htx": {
+      const { data } = await new Htx({}, transport).getMarketSymbolsSettings();
+      const r = data.find((m) => m.symbol === symbol);
+      if (!r) throw Error("Unknown HTX market");
+      return { tick: increment(r.pp), step: increment(r.ap), minQuote: String(r.minov ?? 0) };
+    }
+    case "binance": {
+      const [r] = (await new Binance({}, transport).getExchangeInfo({ symbol })).symbols;
+      const price = r.filters.find((f) => f.filterType === "PRICE_FILTER");
+      const lot = r.filters.find((f) => f.filterType === "LOT_SIZE");
+      const min = r.filters.find(
+        (f) => f.filterType === "NOTIONAL" || f.filterType === "MIN_NOTIONAL",
+      );
+      if (!price || !lot) throw Error("Missing filters");
+      return {
+        tick: String(price.tickSize),
+        step: String(lot.stepSize),
+        minBase: String(lot.minQty),
+        minQuote: String(min?.minNotional ?? 0),
+      };
+    }
+    case "bybit": {
+      const [r] = (await new Bybit({}, transport).getInstrumentsInfo({ category: "spot", symbol }))
+        .result.list;
+      return {
+        tick: r.priceFilter.tickSize,
+        step: r.lotSizeFilter.basePrecision,
+        minBase: r.lotSizeFilter.minOrderQty,
+        minQuote: r.lotSizeFilter.minOrderAmt,
+      };
+    }
+    case "okx": {
+      const [r] = await new Okx({}, transport).getInstruments({ instType: "SPOT", instId: symbol });
+      return { tick: r.tickSz, step: r.lotSz, minBase: r.minSz };
+    }
+    case "bitget": {
+      const [r] = (await new Bitget({}, transport).getSpotSymbolInfo({ symbol })).data;
+      return {
+        tick: increment(r.pricePrecision),
+        step: increment(r.quantityPrecision),
+        minQuote: r.minTradeUSDT,
+      };
+    }
+  }
+}
