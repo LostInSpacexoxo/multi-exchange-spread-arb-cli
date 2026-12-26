@@ -27,6 +27,10 @@ export function checkSymbol(symbol: string) {
   if (!/^[A-Z0-9]{1,16}\/(?:USD|USDC|USDT)$/.test(symbol))
     throw new InputError("Use BASE/USDT, BASE/USDC or BASE/USD");
 }
+// Only map known wrapped spot aliases. Guessing by prefix could select a different token.
+function hyperSpotBase(base: string) {
+  return ["BTC", "ETH", "SOL"].includes(base) ? `U${base}` : base;
+}
 function instrumentFor(exchange: Exchange, symbol: string, market: Market) {
   const [base, quote] = symbol.split("/");
   const btc = base === "BTC" ? "XBT" : base;
@@ -39,7 +43,7 @@ function instrumentFor(exchange: Exchange, symbol: string, market: Market) {
     case "coinbase":
       return base + (perp ? "-PERP-INTX" : "-USD");
     case "hyperliquid":
-      return perp ? base : `U${base}/USDC`;
+      return perp ? base : `${hyperSpotBase(base)}/USDC`;
     case "kraken":
       return perp ? `PF_${btc}USD` : btc + quote;
     case "htx":
@@ -70,7 +74,7 @@ export async function fetchBook(exchange: Exchange, symbol: string, market: Mark
       symbol,
       instrument,
       market,
-      time: millis(time),
+      time: millis(Number(time)),
       bids: levels(rows.bids),
       asks: levels(rows.asks),
     };
@@ -88,6 +92,7 @@ export async function fetchBook(exchange: Exchange, symbol: string, market: Mark
         c.getFuturesOrderBook({ ...args, limit: 100 }),
         c.getFuturesContract(args),
       ]);
+      if (meta.type === "inverse") throw new InputError("Unsupported contract");
       const levels = (side: typeof r.asks) => side.map(({ p, s }) => [p, s]);
       return pack(
         { bids: levels(r.bids), asks: levels(r.asks) },
@@ -105,6 +110,7 @@ export async function fetchBook(exchange: Exchange, symbol: string, market: Mark
         c.getPartOrderBookLevel2Depth100(request),
         c.getSymbol(request),
       ]);
+      if (meta.data.isInverse) throw new InputError("Unsupported contract");
       return pack(data, data.ts, Number(meta.data.multiplier));
     }
     case "coinbase": {
@@ -122,12 +128,10 @@ export async function fetchBook(exchange: Exchange, symbol: string, market: Mark
         sizeDecimals: number | undefined;
       if (spot) {
         const { tokens, universe } = await c.getSpotMetadata();
-        const token =
-          tokens.find((t) => t.name === `U${base}`) ?? tokens.find((t) => t.name === base);
+        const token = tokens.find((t) => t.name === hyperSpotBase(base));
+        const usdc = tokens.find((t) => t.name === "USDC");
         const pair = universe.find(
-          (p) =>
-            p.tokens[0] === token?.index &&
-            p.tokens[1] === tokens.find((t) => t.name === "USDC")?.index,
+          (p) => p.tokens[0] === token?.index && p.tokens[1] === usdc?.index,
         );
         if (!pair || !token) throw new InputError("Missing USDC market");
         coin = pair.name;

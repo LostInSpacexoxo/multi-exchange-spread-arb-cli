@@ -142,7 +142,8 @@ function compare(buy: Book, sell: Book, o: ScanOptions) {
     feesUsd,
     bufferUsd,
     netUsd,
-    netBps: (netUsd / a.quote) * 10000,
+    // Stabilize inclusive threshold comparisons at decimal bps boundaries.
+    netBps: Number(((netUsd / a.quote) * 10000).toFixed(10)),
   };
 }
 export type Edge = NonNullable<ReturnType<typeof compare>>;

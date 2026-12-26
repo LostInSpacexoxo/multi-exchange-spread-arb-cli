@@ -4,6 +4,7 @@ if (process.env.RUN_LIVE_TESTS !== "1") {
 }
 const { scan, exchanges } = await import("../dist/index.js");
 const { books, issues } = await scan({ symbols: ["BTC/USDT"], notionalUsd: 100, mode: "all" });
+let passed = 0;
 for (const exchange of exchanges) {
   const results = ["spot", "perp"].map((market) => {
     const problem = issues.find((i) => i.exchange === exchange && i.market === market);
@@ -12,6 +13,9 @@ for (const exchange of exchanges) {
       ? `${market} FAIL (${problem?.reason ?? "missing"})`
       : `${market} PASS (${book.instrument})`;
   });
-  console.log(exchange, ...results);
-  if (results.every((s) => s.includes("FAIL"))) process.exitCode = 1;
+  const ok = results.some((s) => s.includes("PASS"));
+  console.log(ok ? "PASS" : "FAIL", exchange, ...results);
+  if (ok) passed++;
+  else process.exitCode = 1;
 }
+console.log(`${passed}/${exchanges.length} exchanges returned at least one usable public book`);

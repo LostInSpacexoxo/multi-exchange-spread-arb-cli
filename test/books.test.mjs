@@ -103,3 +103,18 @@ test("offline fixture rankings include the three strategies", async () => {
   assert.deepEqual(new Set(edges.map((e) => e.mode)), new Set(["spot", "perp", "spot-perp"]));
   assert.ok(edges.every((e, i) => e.buy !== e.sell && (!i || edges[i - 1].netBps >= e.netBps)));
 });
+test("inverse contracts cannot be mistaken for linear base depth", async () => {
+  nock("https://api-futures.kucoin.com")
+    .get(/depth100/)
+    .reply(200, {
+      code: "200000",
+      data: { bids: [[99, 1000]], asks: [[100, 1000]], ts: Date.now() },
+    });
+  nock("https://api-futures.kucoin.com")
+    .get(/contracts/)
+    .reply(200, { code: "200000", data: { multiplier: 1, isInverse: true } });
+  const r = await scan({ ...options, symbols: ["BTC/USD"], exchanges: ["kucoin"], mode: "perp" });
+  assert.equal(r.books.length, 0);
+  assert.equal(r.issues[0].exchange, "kucoin");
+  assert.ok(nock.isDone());
+});

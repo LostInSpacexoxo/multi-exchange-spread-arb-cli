@@ -75,3 +75,15 @@ test("CSV escapes formulas, quotes and delimiters and keeps numeric negatives", 
     assert.ok(csv([{ col: s }]).includes(`"'${s}"`));
   assert.equal(csv([{ a: 'x,"y"', b: -2 }]), '"a","b"\n"x,""y""",-2');
 });
+test("builder allowance remains additional to a custom Hyperliquid fee", () => {
+  const options = {
+    notionalUsd: 100,
+    minNetBps: 1988,
+    fees: { hyperliquid: { maker: 0, taker: 0 }, binance: { maker: 0, taker: 0 } },
+  };
+  const {
+    edges: [edge],
+  } = scanBooks([buy, { ...sell, exchange: "hyperliquid" }], options);
+  assert.equal(edge.feesUsd, 0.12);
+  assert.equal(edge.netBps, 1988);
+});
